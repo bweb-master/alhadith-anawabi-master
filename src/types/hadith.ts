@@ -91,13 +91,18 @@ export type NineBookKey =
   | 'ibnmajah'
   | 'malik'
   | 'ahmad'
-  | 'darimi';
+  | 'darimi'
+  | 'musannaf_abd_alrazzaq'
+  | 'musannaf_ibn_abi_shayba';
 
 export interface NineBookMeta {
   key: NineBookKey;
   arabicName: string;
   author: string;
   shortName: string;
+  category?: 'nine_books' | 'musannafat';
+  fileName?: string;
+  githubPaths?: string[];
 }
 
 export interface NineBookHadith {

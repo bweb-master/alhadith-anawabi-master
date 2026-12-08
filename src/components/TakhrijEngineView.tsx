@@ -44,6 +44,55 @@ interface TakhrijEngineViewProps {
   ) => Promise<void>;
 }
 
+const GITHUB_RAW_BASE =
+  'https://raw.githubusercontent.com/bweb-master/alhadith-anawabi-master/main';
+
+const normTextCache = new WeakMap<NineBookHadith, string>();
+
+function getNormalizedText(item: NineBookHadith): string {
+  const cached = normTextCache.get(item);
+  if (cached !== undefined) return cached;
+  const norm = normalizeArabic(item.arabicText);
+  normTextCache.set(item, norm);
+  return norm;
+}
+
+function buildFastStem(token: string): string {
+  if (token.length < 5) return token;
+  const stripped = token.replace(/^(وال|فال|بال|كال|لل|ال|و|ف|ب|ك|ل)/, '');
+  return stripped.length >= 3 ? stripped : token;
+}
+
+function passesFastFilter(
+  normTarget: string,
+  cleanQuery: string,
+  queryTokens: string[],
+  queryStems: string[]
+): boolean {
+  if (cleanQuery.length >= 8 && normTarget.includes(cleanQuery)) return true;
+  if (queryTokens.length === 0) {
+    const rawWords = cleanQuery.split(' ').filter(Boolean);
+    return rawWords.some((w) => normTarget.includes(w));
+  }
+  const minHits = Math.max(1, Math.floor(queryTokens.length * 0.4));
+  let hits = 0;
+  for (let i = 0; i < queryTokens.length; i++) {
+    if (
+      normTarget.includes(queryTokens[i]) ||
+      (queryStems[i] !== queryTokens[i] && normTarget.includes(queryStems[i]))
+    ) {
+      hits++;
+      if (hits >= minHits) return true;
+    }
+  }
+  return false;
+}
+
+const delayMs = (ms: number) =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, ms);
+  });
+
 export const TakhrijEngineView: React.FC<TakhrijEngineViewProps> = ({
   muhallaHadiths,
   nineBooksCorpus,
@@ -69,14 +118,28 @@ export const TakhrijEngineView: React.FC<TakhrijEngineViewProps> = ({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isFetchingGithub, setIsFetchingGithub] = useState(false);
 
+  const [debouncedQuery, setDebouncedQuery] = useState(queryText);
   const [d1Results, setD1Results] = useState<NineBookHadith[]>([]);
   const [isSearchingD1, setIsSearchingD1] = useState(false);
   const [pendingUpload, setPendingUpload] = useState<{
     bookKey: NineBookKey;
     items: NineBookHadith[];
+    nextIndex: number;
   } | null>(null);
   const [uploadProgress, setUploadProgress] = useState<string | null>(null);
+  const [uploadPercent, setUploadPercent] = useState(0);
   const [isUploadingD1, setIsUploadingD1] = useState(false);
+
+  useEffect(() => {
+    if (nineBooksCorpus.length <= 500) {
+      setDebouncedQuery(queryText);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setDebouncedQuery(queryText);
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [queryText, nineBooksCorpus.length]);
 
   useEffect(() => {
     if (initialQuery) {
@@ -151,6 +214,16 @@ export const TakhrijEngineView: React.FC<TakhrijEngineViewProps> = ({
     return total;
   }, [bookCountMap, d1BookCounts, isD1Connected]);
 
+  const nineBooksList = useMemo(
+    () => NINE_BOOKS_META.filter((b) => b.category !== 'musannafat'),
+    []
+  );
+
+  const musannafatList = useMemo(
+    () => NINE_BOOKS_META.filter((b) => b.category === 'musannafat'),
+    []
+  );
+
   const bookMetaMap = useMemo(() => {
     const map = new Map<NineBookKey, string>();
     NINE_BOOKS_META.forEach((b) => map.set(b.key, b.arabicName));
@@ -158,34 +231,48 @@ export const TakhrijEngineView: React.FC<TakhrijEngineViewProps> = ({
   }, []);
 
   const searchResults = useMemo(() => {
-    const cleanQ = normalizeArabic(queryText);
+    const cleanQ = normalizeArabic(debouncedQuery);
     if (!cleanQ) return [];
 
     const mergedMap = new Map<string, NineBookHadith>();
     d1Results.forEach((item) => {
-      const uid = `${item.bookKey}:${item.idInBook ?? item.id}`;
+      if (selectedBookFilter !== 'all' && item.bookKey !== selectedBookFilter) return;
+      const uid = `${item.bookKey}:${item.id ?? item.idInBook}`;
       mergedMap.set(uid, item);
     });
     nineBooksCorpus.forEach((item) => {
-      const uid = `${item.bookKey}:${item.idInBook ?? item.id}`;
+      if (selectedBookFilter !== 'all' && item.bookKey !== selectedBookFilter) return;
+      const uid = `${item.bookKey}:${item.id ?? item.idInBook}`;
       if (!mergedMap.has(uid)) {
         mergedMap.set(uid, item);
       }
     });
 
-    const meaningfulTokenCount = tokenizeForTakhrij(queryText).length;
-    const minScore = meaningfulTokenCount >= 3 ? 45 : 50;
+    const queryTokens = Array.from(new Set(tokenizeForTakhrij(cleanQ)));
+    const queryStems = queryTokens.map(buildFastStem);
+    const minScore = queryTokens.length >= 3 ? 45 : 50;
+    const useFastFilter = mergedMap.size > 500;
 
-    return Array.from(mergedMap.values())
-      .filter((h) => selectedBookFilter === 'all' || h.bookKey === selectedBookFilter)
-      .map((item) => ({
-        item,
-        match: computeTakhrijMatch(queryText, item.arabicText),
-      }))
-      .filter((r) => r.match.score >= minScore)
-      .sort((a, b) => b.match.score - a.match.score)
-      .slice(0, 50);
-  }, [queryText, nineBooksCorpus, d1Results, selectedBookFilter]);
+    const scored: {
+      item: NineBookHadith;
+      match: ReturnType<typeof computeTakhrijMatch>;
+    }[] = [];
+
+    mergedMap.forEach((item) => {
+      if (useFastFilter) {
+        const normTarget = getNormalizedText(item);
+        if (!passesFastFilter(normTarget, cleanQ, queryTokens, queryStems)) {
+          return;
+        }
+      }
+      const match = computeTakhrijMatch(debouncedQuery, item.arabicText);
+      if (match.score >= minScore) {
+        scored.push({ item, match });
+      }
+    });
+
+    return scored.sort((a, b) => b.match.score - a.match.score).slice(0, 50);
+  }, [debouncedQuery, nineBooksCorpus, d1Results, selectedBookFilter]);
 
   const handleParseHadithJson = (rawJson: unknown, bookKey: NineBookKey) => {
     let rawArray: Record<string, unknown>[] = [];
@@ -207,29 +294,76 @@ export const TakhrijEngineView: React.FC<TakhrijEngineViewProps> = ({
       }
       if (Array.isArray(obj.hadiths)) {
         rawArray = obj.hadiths as Record<string, unknown>[];
+      } else if (Array.isArray(obj.narrations)) {
+        rawArray = obj.narrations as Record<string, unknown>[];
       }
     }
 
-    const parsed: NineBookHadith[] = rawArray
-      .map((entry, idx) => {
-        const arabic = String(
-          entry.arabic || entry.arabicText || entry.text || ''
-        ).trim();
-        if (!arabic) return null;
-        const chapterId = entry.chapterId as number | string | undefined;
-        const chapterName =
-          String(entry.chapterName || '') ||
-          (chapterId !== undefined ? chapterLookup.get(chapterId) : '') ||
-          'متن الكتاب';
-        return {
-          id: (entry.id as number | string) ?? idx + 1,
-          idInBook: Number(entry.idInBook || entry.id || idx + 1),
-          bookKey,
-          chapterName,
-          arabicText: arabic,
-        };
-      })
-      .filter(Boolean) as NineBookHadith[];
+    const seenIds = new Set<string>();
+    const parsed: NineBookHadith[] = [];
+
+    for (let idx = 0; idx < rawArray.length; idx++) {
+      const entry = rawArray[idx];
+      if (!entry || typeof entry !== 'object') continue;
+      const arabic = String(
+        entry.arabic ?? entry.arabicText ?? entry.text ?? ''
+      ).trim();
+      if (!arabic) continue;
+
+      const explicitChapter = String(entry.chapterName ?? '').trim();
+      const chapterId = entry.chapterId as number | string | undefined;
+      const lookupChapter =
+        chapterId !== undefined ? chapterLookup.get(chapterId) || '' : '';
+
+      let chapterName = explicitChapter || lookupChapter;
+      if (!chapterName) {
+        const bookTitle = String(entry.book ?? '').trim();
+        const chapterTitle = String(entry.chapter ?? '').trim();
+        const combined =
+          bookTitle && chapterTitle && bookTitle !== chapterTitle
+            ? `${bookTitle} — ${chapterTitle}`
+            : bookTitle || chapterTitle;
+
+        const locParts: string[] = [];
+        if (entry.volume !== undefined && entry.volume !== null && String(entry.volume).trim() !== '') {
+          locParts.push(`ج ${entry.volume}`);
+        }
+        if (entry.page !== undefined && entry.page !== null && String(entry.page).trim() !== '') {
+          locParts.push(`ص ${entry.page}`);
+        }
+        const locSuffix = locParts.length > 0 ? ` (${locParts.join('، ')})` : '';
+        chapterName = combined
+          ? `${combined}${locSuffix}`
+          : locParts.length > 0
+            ? `متن الكتاب${locSuffix}`
+            : 'متن الكتاب';
+      }
+
+      const rawBaseId = entry.id ?? entry.number ?? idx + 1;
+      const baseIdStr = String(rawBaseId).trim() || String(idx + 1);
+      let uniqueId = baseIdStr;
+      if (seenIds.has(uniqueId)) {
+        uniqueId = `${baseIdStr}_${idx}`;
+        while (seenIds.has(uniqueId)) {
+          uniqueId = `${uniqueId}_d`;
+        }
+      }
+      seenIds.add(uniqueId);
+
+      const numericId = Number(
+        entry.idInBook ?? entry.number ?? entry.id ?? idx + 1
+      );
+      const idInBook =
+        Number.isFinite(numericId) && numericId > 0 ? numericId : idx + 1;
+
+      parsed.push({
+        id: uniqueId,
+        idInBook,
+        bookKey,
+        chapterName,
+        arabicText: arabic,
+      });
+    }
 
     if (parsed.length === 0) {
       setErrorMessage('لم يتم التعرف على صيغة الأحاديث داخل الملف المحدد.');
@@ -237,11 +371,16 @@ export const TakhrijEngineView: React.FC<TakhrijEngineViewProps> = ({
       return;
     }
 
+    const meta = NINE_BOOKS_META.find((b) => b.key === bookKey);
+    const unitLabel = meta?.category === 'musannafat' ? 'أثراً وحديثاً' : 'حديثاً';
+
     setErrorMessage(null);
+    setUploadProgress(null);
+    setUploadPercent(0);
     onImportNineBookHadiths(bookKey, parsed);
-    setPendingUpload({ bookKey, items: parsed });
+    setPendingUpload({ bookKey, items: parsed, nextIndex: 0 });
     setStatusMessage(
-      `تمت قراءة ${parsed.length.toLocaleString('en-US')} حديثاً من كتاب ${bookMetaMap.get(bookKey)} للتخريج الفوري.`
+      `تمت قراءة ${parsed.length.toLocaleString('en-US')} ${unitLabel} من ${bookMetaMap.get(bookKey)} للتخريج الفوري.`
     );
   };
 
@@ -250,27 +389,63 @@ export const TakhrijEngineView: React.FC<TakhrijEngineViewProps> = ({
     setIsUploadingD1(true);
     setErrorMessage(null);
     const { bookKey, items } = pendingUpload;
-    const chunkSize = 120;
+    const startIndex = pendingUpload.nextIndex || 0;
+    const chunkSize = 150;
+    const maxAttempts = 3;
+
     try {
-      for (let i = 0; i < items.length; i += chunkSize) {
+      for (let i = startIndex; i < items.length; i += chunkSize) {
         const chunk = items.slice(i, i + chunkSize);
         const done = Math.min(i + chunk.length, items.length);
+        const percent = Math.round((done / items.length) * 100);
+        setUploadPercent(percent);
         setUploadProgress(
-          `جاري الحفظ الدائم في Cloudflare D1: ${done.toLocaleString('en-US')} من ${items.length.toLocaleString('en-US')} حديث...`
+          `جاري الحفظ الدائم في Cloudflare D1: ${done.toLocaleString('en-US')} من ${items.length.toLocaleString('en-US')} (${percent}%)...`
         );
-        await uploadD1NineBookBatch(bookKey, chunk, authCreds, i === 0);
+
+        let lastError: unknown = null;
+        let succeeded = false;
+        for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+          try {
+            await uploadD1NineBookBatch(bookKey, chunk, authCreds, i === 0);
+            succeeded = true;
+            break;
+          } catch (err) {
+            lastError = err;
+            if (attempt < maxAttempts) {
+              setUploadProgress(
+                `إعادة محاولة الدفعة (${attempt + 1}/${maxAttempts}) عند الحديث ${(i + 1).toLocaleString('en-US')} من ${items.length.toLocaleString('en-US')}...`
+              );
+              await delayMs(600 * attempt);
+            }
+          }
+        }
+
+        if (!succeeded) {
+          setPendingUpload({ bookKey, items, nextIndex: i });
+          const savedPercent = Math.round((i / items.length) * 100);
+          setUploadPercent(savedPercent);
+          setUploadProgress(
+            `توقف الرفع مؤقتاً عند ${i.toLocaleString('en-US')} من ${items.length.toLocaleString('en-US')} (${savedPercent}%). اضغط زر الاستئناف للمتابعة دون إعادة من البداية.`
+          );
+          setErrorMessage(
+            lastError instanceof Error
+              ? `${lastError.message} — يمكنك استئناف الحفظ من الحديث ${(i + 1).toLocaleString('en-US')}.`
+              : `تعذر رفع الدفعة عند الحديث ${(i + 1).toLocaleString('en-US')}؛ يمكنك الضغط على زر الاستئناف للمتابعة.`
+          );
+          return;
+        }
       }
+
       await onNineBooksD1Updated();
       searchCacheRef.current.clear();
+      // Free browser RAM now that Cloudflare D1 FTS5 serves the full indexed book
+      onImportNineBookHadiths(bookKey, []);
       setPendingUpload(null);
       setUploadProgress(null);
+      setUploadPercent(0);
       setStatusMessage(
-        `تم حفظ ${items.length.toLocaleString('en-US')} حديثاً من كتاب ${bookMetaMap.get(bookKey)} في قاعدة بيانات Cloudflare D1 بنجاح.`
-      );
-    } catch (err) {
-      setUploadProgress(null);
-      setErrorMessage(
-        err instanceof Error ? err.message : 'تعذر رفع الكتاب إلى قاعدة بيانات Cloudflare D1'
+        `تم حفظ ${items.length.toLocaleString('en-US')} حديثاً من ${bookMetaMap.get(bookKey)} في قاعدة بيانات Cloudflare D1 بنجاح.`
       );
     } finally {
       setIsUploadingD1(false);
@@ -295,17 +470,30 @@ export const TakhrijEngineView: React.FC<TakhrijEngineViewProps> = ({
   };
 
   const handleFetchFromGithub = async () => {
+    const meta = NINE_BOOKS_META.find((b) => b.key === uploadBookKey);
+    const fileLabel = meta?.fileName || `${uploadBookKey}.json`;
+    const candidatePaths = Array.from(
+      new Set([
+        ...(meta?.githubPaths || []),
+        `data/nine-books/${fileLabel}`,
+        `data/nine-books/${uploadBookKey}.json`,
+        `data/musanaf/${fileLabel}`,
+        `data/musanaf/${uploadBookKey}.json`,
+        fileLabel,
+        `${uploadBookKey}.json`,
+      ])
+    );
+
     setIsFetchingGithub(true);
-    setStatusMessage(null);
     setErrorMessage(null);
-    const urls = [
-      `https://raw.githubusercontent.com/bweb-master/alhadith-anawabi-master/main/data/nine-books/${uploadBookKey}.json`,
-      `https://raw.githubusercontent.com/bweb-master/alhadith-anawabi-master/main/${uploadBookKey}.json`,
-    ];
+    setStatusMessage(
+      `جاري تحميل ${fileLabel} من GitHub (قد يستغرق بضع ثوانٍ للملفات الكبيرة)...`
+    );
+
     let loaded = false;
-    for (const url of urls) {
+    for (const relPath of candidatePaths) {
       try {
-        const res = await fetch(url);
+        const res = await fetch(`${GITHUB_RAW_BASE}/${relPath}`);
         if (res.ok) {
           const json = await res.json();
           handleParseHadithJson(json, uploadBookKey);
@@ -317,8 +505,14 @@ export const TakhrijEngineView: React.FC<TakhrijEngineViewProps> = ({
       }
     }
     if (!loaded) {
+      const expectedPath =
+        meta?.githubPaths?.[0] ||
+        (meta?.category === 'musannafat'
+          ? `data/musanaf/${fileLabel}`
+          : `data/nine-books/${fileLabel}`);
+      setStatusMessage(null);
       setErrorMessage(
-        `لم يتم العثور على ${uploadBookKey}.json في المسار العام لمستودع GitHub بعد (أو المستودع خاص). يمكنك رفع الملف محلياً من جهازك مباشرة عبر زر «رفع ملف JSON».`
+        `لم يتم العثور على ${expectedPath} في المسار العام لمستودع GitHub (أو تعذر الاتصال بالشبكة). يمكنك رفع الملف محلياً عبر زر «رفع ملف JSON من جهازك».`
       );
     }
     setIsFetchingGithub(false);
@@ -353,10 +547,10 @@ export const TakhrijEngineView: React.FC<TakhrijEngineViewProps> = ({
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1">
             <h2 className="text-xl font-bold text-[#1C1917]">
-              محرك التخريج الآلي في الكتب التسعة
+              محرك التخريج الآلي في الكتب التسعة والمصنفات
             </h2>
             <p className="text-sm text-[#6B655E]">
-              يعتمد المحرك على تجريد التشكيل وتوحيد الهمزات والألف المقصورة والتاء المربوطة للمقارنة الفورية بين رواية المحلى والكتب التسعة.
+              يعتمد المحرك على تجريد التشكيل وتوحيد الهمزات والألف المقصورة والتاء المربوطة للمقارنة الفورية بين رواية المحلى والكتب التسعة والمصنفات (عبد الرزاق وابن أبي شيبة).
             </p>
           </div>
           <div className="text-xs text-[#6B655E] tabular-nums">
@@ -389,7 +583,7 @@ export const TakhrijEngineView: React.FC<TakhrijEngineViewProps> = ({
             rows={2}
             value={queryText}
             onChange={(e) => setQueryText(e.target.value)}
-            placeholder="الصق متن الحديث أو طرفاً منه (بالتشكيل أو بدونه) للبحث والتخريج في الكتب التسعة..."
+            placeholder="الصق متن الحديث أو طرفاً منه (بالتشكيل أو بدونه) للبحث والتخريج في الكتب التسعة والمصنفات..."
             className="w-full pr-10 pl-4 py-2.5 text-base font-hadith bg-[#FBF9F5] border border-[#E6E0D4] rounded-lg focus:outline-none focus:border-[#14532D] resize-none"
           />
         </div>
@@ -405,9 +599,9 @@ export const TakhrijEngineView: React.FC<TakhrijEngineViewProps> = ({
                   : 'bg-[#F3EFE6] text-[#57534E] hover:text-[#1C1917]'
               }`}
             >
-              جميع الكتب ({totalIndexedCount})
+              جميع الكتب ({totalIndexedCount.toLocaleString('en-US')})
             </button>
-            {NINE_BOOKS_META.map((book) => {
+            {nineBooksList.map((book) => {
               const localCount = bookCountMap.get(book.key) || 0;
               const d1Count = isD1Connected ? d1BookCounts[book.key] || 0 : 0;
               const count = Math.max(localCount, d1Count);
@@ -421,7 +615,31 @@ export const TakhrijEngineView: React.FC<TakhrijEngineViewProps> = ({
                       : 'bg-[#F3EFE6] text-[#57534E] hover:text-[#1C1917]'
                   }`}
                 >
-                  {book.shortName} ({count})
+                  {book.shortName} ({count.toLocaleString('en-US')})
+                </button>
+              );
+            })}
+            {musannafatList.length > 0 && (
+              <span
+                className="h-5 w-px bg-[#D6CEBE] mx-1 hidden sm:inline-block"
+                aria-hidden="true"
+              />
+            )}
+            {musannafatList.map((book) => {
+              const localCount = bookCountMap.get(book.key) || 0;
+              const d1Count = isD1Connected ? d1BookCounts[book.key] || 0 : 0;
+              const count = Math.max(localCount, d1Count);
+              return (
+                <button
+                  key={book.key}
+                  onClick={() => setSelectedBookFilter(book.key)}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${
+                    selectedBookFilter === book.key
+                      ? 'bg-[#854D0E] text-white'
+                      : 'bg-[#F3EFE6] border border-[#E6E0D4] text-[#57534E] hover:text-[#1C1917]'
+                  }`}
+                >
+                  {book.shortName} ({count.toLocaleString('en-US')})
                 </button>
               );
             })}
@@ -429,29 +647,39 @@ export const TakhrijEngineView: React.FC<TakhrijEngineViewProps> = ({
         </div>
       </div>
 
-      {/* Import Real Nine-Books JSON (Visible only when permitted) */}
+      {/* Import Real Nine-Books & Musannafat JSON (Visible only when permitted) */}
       {canUploadBooks && (
         <div className="bg-[#F3EFE6]/60 border border-[#E6E0D4] rounded-xl p-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="space-y-0.5">
               <h3 className="text-sm font-semibold text-[#1C1917]">
-                فهرسة الكتب التسعة الكاملة (بصيغة hadith-json)
+                فهرسة الكتب التسعة والمصنفات (JSON / GitHub)
               </h3>
               <p className="text-xs text-[#6B655E]">
-                اختر ملف أي كتاب (مثل <code className="font-mono">bukhari.json</code> أو <code className="font-mono">malik.json</code>) من جهازك أو من GitHub ثم احفظه دائماً في قاعدة بيانات Cloudflare D1.
+                يدعم استيراد الكتب التسعة من <code className="font-mono">data/nine-books/</code> والمصنفات من <code className="font-mono">data/musanaf/</code> (بصيغة <code className="font-mono">hadith-json</code> أو <code className="font-mono">narrations</code>) ثم حفظها دائماً في Cloudflare D1.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <select
                 value={uploadBookKey}
                 onChange={(e) => setUploadBookKey(e.target.value as NineBookKey)}
-                className="px-3 py-2 text-xs bg-white border border-[#E6E0D4] rounded-lg focus:outline-none focus:border-[#14532D]"
+                disabled={isFetchingGithub || isUploadingD1}
+                className="px-3 py-2 text-xs bg-white border border-[#E6E0D4] rounded-lg focus:outline-none focus:border-[#14532D] disabled:opacity-60"
               >
-                {NINE_BOOKS_META.map((b) => (
-                  <option key={b.key} value={b.key}>
-                    {b.arabicName} ({b.key}.json)
-                  </option>
-                ))}
+                <optgroup label="الكتب التسعة (data/nine-books)">
+                  {nineBooksList.map((b) => (
+                    <option key={b.key} value={b.key}>
+                      {b.arabicName} ({b.fileName || `${b.key}.json`})
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="المصنفات (data/musanaf)">
+                  {musannafatList.map((b) => (
+                    <option key={b.key} value={b.key}>
+                      {b.arabicName} ({b.fileName || `${b.key}.json`})
+                    </option>
+                  ))}
+                </optgroup>
               </select>
 
               <label className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-white border border-[#E6E0D4] hover:border-[#14532D] text-[#1C1917] rounded-lg cursor-pointer whitespace-nowrap">
@@ -461,6 +689,7 @@ export const TakhrijEngineView: React.FC<TakhrijEngineViewProps> = ({
                   type="file"
                   accept=".json,application/json"
                   onChange={handleFileUpload}
+                  disabled={isUploadingD1}
                   className="hidden"
                 />
               </label>
@@ -471,36 +700,49 @@ export const TakhrijEngineView: React.FC<TakhrijEngineViewProps> = ({
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#14532D] text-white hover:bg-[#114224] rounded-lg cursor-pointer whitespace-nowrap disabled:opacity-60"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${isFetchingGithub ? 'animate-spin' : ''}`} />
-                <span>جلب من GitHub</span>
+                <span>{isFetchingGithub ? 'جاري الجلب...' : 'جلب من GitHub'}</span>
               </button>
             </div>
           </div>
 
           {/* Save imported book permanently into Cloudflare D1 */}
           {isD1Connected && pendingUpload && (
-            <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-[#D6CEBE] rounded-lg px-4 py-3">
-              <div className="text-xs text-[#1C1917] space-y-0.5">
-                <p className="font-semibold">
-                  الملف جاهز للحفظ الدائم في قاعدة البيانات السحابية ({pendingUpload.items.length.toLocaleString('en-US')} حديثاً من {bookMetaMap.get(pendingUpload.bookKey)})
-                </p>
-                {uploadProgress && (
-                  <p className="text-[#14532D] font-medium tabular-nums">{uploadProgress}</p>
-                )}
+            <div className="bg-white border border-[#D6CEBE] rounded-lg px-4 py-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="text-xs text-[#1C1917] space-y-0.5">
+                  <p className="font-semibold">
+                    الملف جاهز للحفظ الدائم في قاعدة البيانات السحابية ({pendingUpload.items.length.toLocaleString('en-US')} حديثاً من {bookMetaMap.get(pendingUpload.bookKey)})
+                  </p>
+                  {uploadProgress && (
+                    <p className="text-[#14532D] font-medium tabular-nums">{uploadProgress}</p>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleUploadToD1}
+                  disabled={isUploadingD1}
+                  className="btn-hover-motion inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-[#854D0E] hover:bg-[#713F12] text-white rounded-lg cursor-pointer whitespace-nowrap disabled:opacity-60"
+                >
+                  <Database className="w-3.5 h-3.5" />
+                  <span>
+                    {isUploadingD1
+                      ? `جاري الحفظ في D1 (${uploadPercent}%)...`
+                      : pendingUpload.nextIndex > 0
+                        ? `استئناف الحفظ في D1 من الحديث ${(pendingUpload.nextIndex + 1).toLocaleString('en-US')}`
+                        : 'حفظ الكتاب في قاعدة بيانات Cloudflare D1'}
+                  </span>
+                </button>
               </div>
 
-              <button
-                type="button"
-                onClick={handleUploadToD1}
-                disabled={isUploadingD1}
-                className="btn-hover-motion inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-[#854D0E] hover:bg-[#713F12] text-white rounded-lg cursor-pointer whitespace-nowrap disabled:opacity-60"
-              >
-                <Database className="w-3.5 h-3.5" />
-                <span>
-                  {isUploadingD1
-                    ? 'جاري الحفظ في D1...'
-                    : 'حفظ الكتاب في قاعدة بيانات Cloudflare D1'}
-                </span>
-              </button>
+              {(isUploadingD1 || pendingUpload.nextIndex > 0) && (
+                <div className="w-full h-1.5 bg-[#EFEAE0] rounded-sm overflow-hidden">
+                  <div
+                    className="h-full bg-[#14532D] transition-all duration-200"
+                    style={{ width: `${Math.min(100, Math.max(2, uploadPercent))}%` }}
+                  />
+                </div>
+              )}
             </div>
           )}
 

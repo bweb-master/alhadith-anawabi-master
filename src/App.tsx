@@ -898,7 +898,10 @@ export default function App() {
           hadithNumber,
           chapterName,
           matchType: 'مطابق باللفظ',
-          ruling: 'مخرج من الكتب التسعة',
+          ruling:
+            NINE_BOOKS_META.find((b) => b.key === bookKey)?.category === 'musannafat'
+              ? 'مخرج من المصنفات'
+              : 'مخرج من الكتب التسعة',
         },
       ],
     };

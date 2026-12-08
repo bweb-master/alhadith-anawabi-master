@@ -6,15 +6,49 @@ import {
 } from '../types/hadith';
 
 export const NINE_BOOKS_META: NineBookMeta[] = [
-  { key: 'bukhari', arabicName: 'صحيح البخاري', author: 'الإمام البخاري (ت 256هـ)', shortName: 'البخاري' },
-  { key: 'muslim', arabicName: 'صحيح مسلم', author: 'الإمام مسلم (ت 261هـ)', shortName: 'مسلم' },
-  { key: 'abudawud', arabicName: 'سنن أبي داود', author: 'أبو داود السجستاني (ت 275هـ)', shortName: 'أبو داود' },
-  { key: 'tirmidhi', arabicName: 'جامع الترمذي', author: 'أبو عيسى الترمذي (ت 279هـ)', shortName: 'الترمذي' },
-  { key: 'nasai', arabicName: 'سنن النسائي', author: 'أحمد بن شعيب النسائي (ت 303هـ)', shortName: 'النسائي' },
-  { key: 'ibnmajah', arabicName: 'سنن ابن ماجه', author: 'ابن ماجه القزويني (ت 273هـ)', shortName: 'ابن ماجه' },
-  { key: 'malik', arabicName: 'موطأ الإمام مالك', author: 'مالك بن أنس (ت 179هـ)', shortName: 'الموطأ' },
-  { key: 'ahmad', arabicName: 'مسند الإمام أحمد', author: 'أحمد بن حنبل (ت 241هـ)', shortName: 'مسند أحمد' },
-  { key: 'darimi', arabicName: 'سنن الدارمي', author: 'عبد الله بن عبد الرحمن الدارمي (ت 255هـ)', shortName: 'الدارمي' },
+  { key: 'bukhari', arabicName: 'صحيح البخاري', author: 'الإمام البخاري (ت 256هـ)', shortName: 'البخاري', category: 'nine_books', fileName: 'bukhari.json' },
+  { key: 'muslim', arabicName: 'صحيح مسلم', author: 'الإمام مسلم (ت 261هـ)', shortName: 'مسلم', category: 'nine_books', fileName: 'muslim.json' },
+  { key: 'abudawud', arabicName: 'سنن أبي داود', author: 'أبو داود السجستاني (ت 275هـ)', shortName: 'أبو داود', category: 'nine_books', fileName: 'abudawud.json' },
+  { key: 'tirmidhi', arabicName: 'جامع الترمذي', author: 'أبو عيسى الترمذي (ت 279هـ)', shortName: 'الترمذي', category: 'nine_books', fileName: 'tirmidhi.json' },
+  { key: 'nasai', arabicName: 'سنن النسائي', author: 'أحمد بن شعيب النسائي (ت 303هـ)', shortName: 'النسائي', category: 'nine_books', fileName: 'nasai.json' },
+  { key: 'ibnmajah', arabicName: 'سنن ابن ماجه', author: 'ابن ماجه القزويني (ت 273هـ)', shortName: 'ابن ماجه', category: 'nine_books', fileName: 'ibnmajah.json' },
+  { key: 'malik', arabicName: 'موطأ الإمام مالك', author: 'مالك بن أنس (ت 179هـ)', shortName: 'الموطأ', category: 'nine_books', fileName: 'malik.json' },
+  {
+    key: 'ahmad',
+    arabicName: 'مسند الإمام أحمد',
+    author: 'أحمد بن حنبل (ت 241هـ)',
+    shortName: 'مسند أحمد',
+    category: 'nine_books',
+    fileName: 'ahmed.json',
+    githubPaths: ['data/nine-books/ahmed.json', 'data/nine-books/ahmad.json', 'ahmed.json', 'ahmad.json'],
+  },
+  { key: 'darimi', arabicName: 'سنن الدارمي', author: 'عبد الله بن عبد الرحمن الدارمي (ت 255هـ)', shortName: 'الدارمي', category: 'nine_books', fileName: 'darimi.json' },
+  {
+    key: 'musannaf_abd_alrazzaq',
+    arabicName: 'مصنف عبد الرزاق',
+    author: 'أبو بكر عبد الرزاق بن همام الصنعاني (ت 211هـ)',
+    shortName: 'مصنف عبد الرزاق',
+    category: 'musannafat',
+    fileName: 'musannaf_abd_alrazzaq.json',
+    githubPaths: [
+      'data/musanaf/musannaf_abd_alrazzaq.json',
+      'musanaf/musannaf_abd_alrazzaq.json',
+      'musannaf_abd_alrazzaq.json',
+    ],
+  },
+  {
+    key: 'musannaf_ibn_abi_shayba',
+    arabicName: 'مصنف ابن أبي شيبة',
+    author: 'أبو بكر عبد الله بن محمد بن أبي شيبة (ت 235هـ)',
+    shortName: 'مصنف ابن أبي شيبة',
+    category: 'musannafat',
+    fileName: 'musannaf_ibn_abi_shayba.json',
+    githubPaths: [
+      'data/musanaf/musannaf_ibn_abi_shayba.json',
+      'musanaf/musannaf_ibn_abi_shayba.json',
+      'musannaf_ibn_abi_shayba.json',
+    ],
+  },
 ];
 
 export const SEED_NARRATORS: Narrator[] = [

@@ -68,7 +68,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       title: 'تخريج الأحاديث',
       subtitle: `${nineBooksCount} مصادر حديثية`,
       description:
-        'تخريج آلي ونصي بالاعتماد على الكتب التسعة عبر تجريد التشكيل وتوحيد الهمزات، مع البحث الفوري في قاعدة البيانات.',
+        'تخريج آلي ونصي بالاعتماد على الكتب التسعة والمصنفات عبر تجريد التشكيل وتوحيد الهمزات، مع البحث الفوري في قاعدة البيانات.',
       icon: <SearchCheck className="w-6 h-6" />,
     },
     {
@@ -144,7 +144,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
     },
     {
       value: nineBooksCount.toLocaleString('en-US'),
-      label: 'دواوين الكتب التسعة للتخريج',
+      label: 'الكتب التسعة والمصنفات للتخريج',
       target: 'takhrij' as NavTarget,
       enabled: moduleControls.enableTakhrij,
     },
